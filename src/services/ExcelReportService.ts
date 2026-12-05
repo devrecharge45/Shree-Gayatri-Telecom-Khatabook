@@ -4,6 +4,9 @@ import { Party } from '../models/Party.model';
 import { Transaction } from '../models/Transaction.model';
 import { env } from '../config/environment';
 import { TransactionType } from '../constants/transaction-types';
+import { buildReportDateTag, formatReportPeriod } from '../utils/dateRange';
+import { computeLedgerProgress } from '../utils/ledgerProgress';
+import { ReportFilterOptions } from './PdfReportService';
 
 export class ExcelReportService {
   /**
@@ -12,8 +15,17 @@ export class ExcelReportService {
   public static async generateLedgerExcel(
     party: Party,
     transactions: Transaction[],
-    res: Response
+    res: Response,
+    filters?: ReportFilterOptions
   ): Promise<void> {
+    const periodLabel = formatReportPeriod(filters?.startDate, filters?.endDate);
+    const hasFilters = Boolean(
+      filters?.startDate || filters?.endDate || filters?.type || filters?.search
+    );
+
+    const progress = computeLedgerProgress(transactions, hasFilters);
+    const reportNetBalance = hasFilters ? progress.netBalance : Number(party.current_balance) || 0;
+
     const workbook = new ExcelJS.Workbook();
     workbook.creator = env.company.name;
     workbook.created = new Date();
@@ -36,19 +48,43 @@ export class ExcelReportService {
     sheet.addRow([env.company.address || '']);
     sheet.addRow([]);
 
-    // 2. Party Details
+    // 2. Party Details (Merged across A:C and D:F so long values never clip)
     sheet.addRow([
       `Party Name: ${party.name}`,
-      '',
-      '',
-      `Statement Date: ${new Date().toLocaleDateString('en-IN')}`
+      null,
+      null,
+      `Statement Date: ${new Date().toLocaleDateString('en-IN')}`,
+      null,
+      null
     ]);
     sheet.addRow([
       `Mobile: ${party.mobile_no || 'N/A'}`,
-      '',
-      '',
-      `Current Balance: ₹${party.current_balance}`
+      null,
+      null,
+      `${hasFilters ? 'Filtered Balance' : 'Current Balance'}: ₹${reportNetBalance.toLocaleString(
+        'en-IN',
+        {
+          minimumFractionDigits: 2,
+          maximumFractionDigits: 2
+        }
+      )}`,
+      null,
+      null
     ]);
+    sheet.addRow([
+      `Statement Period: ${periodLabel}`,
+      null,
+      null,
+      filters?.type ? `Entry Type: ${filters.type}` : `Total Records: ${transactions.length}`,
+      null,
+      null
+    ]);
+    sheet.mergeCells('A5:C5');
+    sheet.mergeCells('D5:F5');
+    sheet.mergeCells('A6:C6');
+    sheet.mergeCells('D6:F6');
+    sheet.mergeCells('A7:C7');
+    sheet.mergeCells('D7:F7');
     sheet.addRow([]);
 
     // Style top title
@@ -57,6 +93,7 @@ export class ExcelReportService {
     sheet.getRow(3).font = { size: 10, color: { argb: 'FF64748B' } };
     sheet.getRow(5).font = { bold: true };
     sheet.getRow(6).font = { bold: true };
+    sheet.getRow(7).font = { bold: true, color: { argb: 'FF1E40AF' } };
 
     // 3. Table Header Row
     const headerRow = sheet.addRow([
@@ -84,15 +121,19 @@ export class ExcelReportService {
     });
 
     // 4. Data Rows
+    const startRow = sheet.rowCount + 1;
     transactions.forEach((tx) => {
       const isDebit = tx.type === TransactionType.DEBIT;
+      const rowBalance = hasFilters
+        ? (progress.runningBalanceById[String(tx.id)] ?? 0)
+        : Number(tx.balance_after) || 0;
       const row = sheet.addRow([
         tx.transaction_date,
         tx.notes || '-',
         tx.bill_reference || '-',
         isDebit ? Number(tx.amount) : null,
         !isDebit ? Number(tx.amount) : null,
-        Number(tx.balance_after)
+        rowBalance
       ]);
 
       row.getCell(4).numFmt = '₹#,##0.00';
@@ -114,16 +155,15 @@ export class ExcelReportService {
 
     // 5. Total Row
     sheet.addRow([]);
-    const startRow = 8;
-    const endRow = 7 + transactions.length;
+    const endRow = startRow + transactions.length - 1;
 
     const totalRow = sheet.addRow([
       'TOTAL',
-      '',
+      `${transactions.length} Transactions Recorded`,
       '',
       transactions.length > 0 ? { formula: `SUM(D${startRow}:D${endRow})` } : 0,
       transactions.length > 0 ? { formula: `SUM(E${startRow}:E${endRow})` } : 0,
-      Number(party.current_balance)
+      reportNetBalance
     ]);
 
     totalRow.font = { bold: true };
@@ -133,7 +173,8 @@ export class ExcelReportService {
 
     // Set Response Headers
     const sanitizedPartyName = party.name.replace(/[^a-zA-Z0-9_-]/g, '_');
-    const filename = `Ledger_${sanitizedPartyName}_${new Date().toISOString().slice(0, 10)}.xlsx`;
+    const dateTag = buildReportDateTag(filters?.startDate, filters?.endDate);
+    const filename = `Ledger_${sanitizedPartyName}_${dateTag}.xlsx`;
 
     res.setHeader(
       'Content-Type',

@@ -3,6 +3,7 @@ import { PartyService } from '../services/PartyService';
 import { TransactionService } from '../services/TransactionService';
 import { TransactionType } from '../constants/transaction-types';
 import { env } from '../config/environment';
+import { validateDateRange } from '../utils/dateRange';
 
 export class TransactionController {
   /**
@@ -20,8 +21,36 @@ export class TransactionController {
       );
       const search = (req.query.search as string) || '';
       const type = (req.query.type as string) || '';
-      const startDate = (req.query.startDate as string) || '';
-      const endDate = (req.query.endDate as string) || '';
+      const rawStartDate = (req.query.startDate as string) || '';
+      const rawEndDate = (req.query.endDate as string) || '';
+      const dateCheck = validateDateRange(rawStartDate, rawEndDate);
+      const { startDate, endDate } = dateCheck;
+
+      const party = await PartyService.getPartyById(partyId, userId);
+
+      if (!dateCheck.isValid) {
+        const existingErrors = Array.isArray(res.locals.errors)
+          ? (res.locals.errors as string[])
+          : [];
+        res.render('pages/ledger/show', {
+          title: `${party.name} Ledger - ${env.server.appShortName}`,
+          party,
+          transactions: [],
+          totalCount: 0,
+          currentPage: 1,
+          totalPages: 1,
+          limit,
+          search,
+          type,
+          startDate,
+          endDate,
+          dateError: dateCheck.error,
+          filterProgress: null,
+          errors: [...existingErrors, dateCheck.error!],
+          TransactionType
+        });
+        return;
+      }
 
       const ledgerData = await TransactionService.getLedger({
         partyId,
@@ -33,8 +62,6 @@ export class TransactionController {
         startDate,
         endDate
       });
-
-      const party = await PartyService.getPartyById(partyId, userId);
 
       res.render('pages/ledger/show', {
         title: `${party.name} Ledger - ${env.server.appShortName}`,
@@ -48,6 +75,8 @@ export class TransactionController {
         type,
         startDate,
         endDate,
+        dateError: undefined,
+        filterProgress: ledgerData.progress || null,
         TransactionType
       });
     } catch (err) {

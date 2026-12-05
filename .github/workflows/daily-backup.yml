@@ -1,0 +1,88 @@
+name: Automated Daily Database Backup
+
+on:
+  schedule:
+    # Runs every day at 18:30 UTC (12:00 AM IST)
+    - cron: '30 18 * * *'
+  workflow_dispatch:
+
+jobs:
+  backup:
+    name: Backup PostgreSQL Database
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate Required Secrets
+        env:
+          DB_HOST: ${{ secrets.DB_HOST }}
+          DB_USER: ${{ secrets.DB_USER }}
+          DB_NAME: ${{ secrets.DB_NAME }}
+          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for var in DB_HOST DB_USER DB_NAME DB_PASSWORD; do
+            if [ -z "${!var:-}" ]; then
+              echo "::error::Missing required GitHub secret: $var"
+              exit 1
+            fi
+          done
+
+      - name: Install PostgreSQL Client Tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y postgresql-client
+
+      - name: Dump PostgreSQL Database (Schema + Data)
+        env:
+          PGPASSWORD: ${{ secrets.DB_PASSWORD }}
+          PGSSLMODE: prefer
+          DB_HOST: ${{ secrets.DB_HOST }}
+          DB_PORT: ${{ secrets.DB_PORT }}
+          DB_USER: ${{ secrets.DB_USER }}
+          DB_NAME: ${{ secrets.DB_NAME }}
+        run: |
+          set -euo pipefail
+          mkdir -p backups
+          TIMESTAMP=$(date -u +'%Y-%m-%d_%H%M%S')
+          PORT="${DB_PORT:-5432}"
+          DUMP_FILE="backups/gayatri-khatabook-db-$TIMESTAMP.dump"
+          SQL_FILE="backups/gayatri-khatabook-db-$TIMESTAMP.sql"
+
+          echo "Starting pg_dump for $DB_NAME at $TIMESTAMP UTC..."
+          pg_dump \
+            -h "$DB_HOST" \
+            -p "$PORT" \
+            -U "$DB_USER" \
+            -d "$DB_NAME" \
+            -F c \
+            -b \
+            -v \
+            -f "$DUMP_FILE"
+
+          pg_dump \
+            -h "$DB_HOST" \
+            -p "$PORT" \
+            -U "$DB_USER" \
+            -d "$DB_NAME" \
+            -F p \
+            --no-owner \
+            --no-privileges \
+            --clean \
+            --if-exists \
+            -f "$SQL_FILE"
+
+          if [ ! -s "$DUMP_FILE" ] || [ ! -s "$SQL_FILE" ]; then
+            echo "::error::Generated backup file is missing or empty."
+            exit 1
+          fi
+
+          echo "Backup complete. File sizes:"
+          ls -lh backups/
+
+      - name: Store Backup in GitHub Artifacts (Retained for 90 Days)
+        uses: actions/upload-artifact@v7
+        with:
+          name: khatabook-database-backup-${{ github.run_id }}
+          path: |
+            backups/*.dump
+            backups/*.sql
+          retention-days: 90

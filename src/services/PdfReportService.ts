@@ -7,6 +7,15 @@ import { Transaction } from '../models/Transaction.model';
 import { env } from '../config/environment';
 import { Formatters } from '../utils/formatters';
 import { TransactionType } from '../constants/transaction-types';
+import { buildReportDateTag, formatReportPeriod } from '../utils/dateRange';
+import { computeLedgerProgress } from '../utils/ledgerProgress';
+
+export interface ReportFilterOptions {
+  startDate?: string;
+  endDate?: string;
+  type?: string;
+  search?: string;
+}
 
 type PdfKitTableDoc = Omit<PDFKit.PDFDocument, 'table'> & {
   table(
@@ -44,6 +53,13 @@ function formatRs(amount: number | string | null | undefined): string {
   })}`;
 }
 
+// Formats signed balance with Get/Give clarity matching Khatabook standing
+function formatBalanceRs(amount: number | string | null | undefined): string {
+  const num = Number(amount) || 0;
+  if (Math.abs(num) < 0.005) return 'Rs. 0.00';
+  return `${formatRs(num)} (${num > 0 ? 'Get' : 'Give'})`;
+}
+
 export class PdfReportService {
   /**
    * Generate beautifully branded Ledger PDF report and stream to Express response
@@ -51,8 +67,13 @@ export class PdfReportService {
   public static async generateLedgerPdf(
     party: Party,
     transactions: Transaction[],
-    res: Response
+    res: Response,
+    filters?: ReportFilterOptions
   ): Promise<void> {
+    const periodLabel = formatReportPeriod(filters?.startDate, filters?.endDate);
+    const hasFilters = Boolean(
+      filters?.startDate || filters?.endDate || filters?.type || filters?.search
+    );
     const doc = new PDFDocument({
       margin: 30,
       size: 'A4',
@@ -65,7 +86,8 @@ export class PdfReportService {
     }) as unknown as PdfKitTableDoc;
 
     const sanitizedPartyName = party.name.replace(/[^a-zA-Z0-9_-]/g, '_');
-    const filename = `Ledger_${sanitizedPartyName}_${new Date().toISOString().slice(0, 10)}.pdf`;
+    const dateTag = buildReportDateTag(filters?.startDate, filters?.endDate);
+    const filename = `Ledger_${sanitizedPartyName}_${dateTag}.pdf`;
 
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
@@ -121,27 +143,26 @@ export class PdfReportService {
       .fontSize(8.5)
       .fillColor('#64748B')
       .text(`Date: ${Formatters.date(new Date())}`, 365, 34, { align: 'right', width: 200 })
-      .text(`Statement: Customer Khata`, 365, 46, { align: 'right', width: 200 })
+      .text(`Period: ${periodLabel}`, 365, 46, { align: 'right', width: 200 })
       .text(`Total Records: ${transactions.length}`, 365, 58, { align: 'right', width: 200 });
 
     // Header Divider
     doc.strokeColor('#E2E8F0').lineWidth(1).moveTo(30, 82).lineTo(565, 82).stroke();
 
-    // 3. Compute Totals
-    let totalDebit = 0;
-    let totalCredit = 0;
-    transactions.forEach((t) => {
-      if (t.type === TransactionType.DEBIT) totalDebit += Number(t.amount);
-      if (t.type === TransactionType.CREDIT) totalCredit += Number(t.amount);
-    });
-
-    const netBalance = Number(party.current_balance) || 0;
+    // 3. Compute Totals & Chronological Filtered Progress
+    const progress = computeLedgerProgress(transactions, hasFilters);
+    const totalDebit = progress.totalDebit;
+    const totalCredit = progress.totalCredit;
+    const netBalance = hasFilters ? progress.netBalance : Number(party.current_balance) || 0;
+    const balanceLabel = hasFilters ? 'Filtered Balance:' : 'Net Balance:';
     const balanceStatus =
-      netBalance > 0
-        ? 'You Will Get (Receivable)'
-        : netBalance < 0
-          ? 'You Will Give (Payable)'
-          : 'All Clear (Settled)';
+      transactions.length === 0 && hasFilters
+        ? 'No Activity'
+        : netBalance > 0
+          ? 'You Will Get (Receivable)'
+          : netBalance < 0
+            ? 'You Will Give (Payable)'
+            : 'All Clear (Settled)';
     const balanceColor = netBalance > 0 ? '#059669' : netBalance < 0 ? '#DC2626' : '#64748B';
 
     // 4. Two Structured Summary Cards Side-by-Side
@@ -190,10 +211,10 @@ export class PdfReportService {
       .text(formatRs(totalCredit), 450, 126, { align: 'right', width: 105 })
       .font('Helvetica-Bold')
       .fillColor('#0F172A')
-      .text(`Net Balance:`, 300, 142)
+      .text(balanceLabel, 300, 142)
       .font('Helvetica-Bold')
       .fillColor(balanceColor)
-      .text(`${formatRs(netBalance)} [${balanceStatus}]`, 365, 142, { align: 'right', width: 190 });
+      .text(`${formatRs(netBalance)} [${balanceStatus}]`, 375, 142, { align: 'right', width: 180 });
 
     // Explicitly reset doc.x and doc.y before rendering table
     doc.x = 30;
@@ -204,17 +225,23 @@ export class PdfReportService {
       const isDebit = tx.type === TransactionType.DEBIT;
       const refText = tx.bill_reference ? ` (Ref: ${tx.bill_reference})` : '';
       const notes = (tx.notes || 'Transaction Entry') + refText;
+      const rowBalance = hasFilters
+        ? (progress.runningBalanceById[String(tx.id)] ?? 0)
+        : Number(tx.balance_after) || 0;
       return [
         Formatters.date(tx.transaction_date),
         notes,
         isDebit ? formatRs(tx.amount) : '-',
         !isDebit ? formatRs(tx.amount) : '-',
-        formatRs(tx.balance_after)
+        formatBalanceRs(rowBalance)
       ];
     });
 
     if (tableRows.length === 0) {
-      tableRows.push(['-', 'No transactions recorded yet in this ledger', '-', '-', formatRs(0)]);
+      const emptyMessage = hasFilters
+        ? 'No transactions found for the selected filter criteria'
+        : 'No transactions recorded yet in this ledger';
+      tableRows.push(['-', emptyMessage, '-', '-', formatRs(0)]);
     }
 
     // Append Summary Total Row
@@ -223,7 +250,7 @@ export class PdfReportService {
       `${transactions.length} Transactions Recorded`,
       formatRs(totalDebit),
       formatRs(totalCredit),
-      formatRs(netBalance)
+      formatBalanceRs(netBalance)
     ]);
 
     // Printable width is 535 points (595.28 page width - 60 margins)
@@ -232,7 +259,7 @@ export class PdfReportService {
         { label: 'Date', width: 70, align: 'left', headerColor: '#1D4ED8', headerOpacity: 1 },
         {
           label: 'Transaction Details & Ref',
-          width: 185,
+          width: 180,
           align: 'left',
           headerColor: '#1D4ED8',
           headerOpacity: 1
@@ -251,7 +278,7 @@ export class PdfReportService {
           headerColor: '#1D4ED8',
           headerOpacity: 1
         },
-        { label: 'Balance', width: 100, align: 'right', headerColor: '#1D4ED8', headerOpacity: 1 }
+        { label: 'Balance', width: 105, align: 'right', headerColor: '#1D4ED8', headerOpacity: 1 }
       ],
       rows: tableRows
     };

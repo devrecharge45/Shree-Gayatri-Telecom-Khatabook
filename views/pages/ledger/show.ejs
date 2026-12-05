@@ -218,6 +218,14 @@
                           </a>
                           <% } %>
 
+                            <%
+                              const reportQueryParts = [];
+                              if (startDate) reportQueryParts.push('startDate=' + encodeURIComponent(startDate));
+                              if (endDate) reportQueryParts.push('endDate=' + encodeURIComponent(endDate));
+                              if (type) reportQueryParts.push('type=' + encodeURIComponent(type));
+                              if (search) reportQueryParts.push('search=' + encodeURIComponent(search));
+                              const reportQueryString = reportQueryParts.length ? ('?' + reportQueryParts.join('&')) : '';
+                            %>
                             <div class="dropdown">
                               <button type="button" class="btn btn-secondary btn-sm" data-toggle="dropdown">
                                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -229,7 +237,10 @@
                                 Download Report &#9662;
                               </button>
                               <div class="dropdown-menu">
-                                <a href="/parties/<%= party.id %>/report/pdf" class="dropdown-item">
+                                <a href="/parties/<%= party.id %>/report/pdf<%= reportQueryString %>"
+                                  data-report-link="true"
+                                  data-base-href="/parties/<%= party.id %>/report/pdf"
+                                  class="dropdown-item">
                                   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#EF4444"
                                     stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                                     <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
@@ -240,7 +251,10 @@
                                   </svg>
                                   Download PDF Report
                                 </a>
-                                <a href="/parties/<%= party.id %>/report/xlsx" class="dropdown-item">
+                                <a href="/parties/<%= party.id %>/report/xlsx<%= reportQueryString %>"
+                                  data-report-link="true"
+                                  data-base-href="/parties/<%= party.id %>/report/xlsx"
+                                  class="dropdown-item">
                                   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#10B981"
                                     stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                                     <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
@@ -261,7 +275,12 @@
 
       <!-- Filter & Search Controls for Ledger -->
       <section class="ledger-filter-card">
-        <form id="ledgerFilterForm" action="/parties/<%= party.id %>/ledger" method="GET">
+        <form id="ledgerFilterForm" action="/parties/<%= party.id %>/ledger" method="GET"
+          data-total-count="<%= totalCount %>"
+          data-applied-start="<%= startDate %>"
+          data-applied-end="<%= endDate %>"
+          data-applied-type="<%= type %>"
+          data-applied-search="<%= search %>">
           <!-- Top Filter Row: Search Input + Filter Toggle Button -->
           <div class="filter-primary-row">
             <div class="search-input-wrapper">
@@ -312,20 +331,26 @@
           <input type="hidden" name="type" value="<%= type %>">
 
           <!-- Collapsible Advanced Filter Drawer (Dates & Page Limit) -->
-          <div id="ledgerFilterDrawer" class="ledger-filter-drawer <%= (startDate || endDate) ? 'open' : '' %>">
+          <% const hasDateError = typeof dateError !== 'undefined' && Boolean(dateError); %>
+          <div id="ledgerFilterDrawer" class="ledger-filter-drawer <%= (startDate || endDate || hasDateError) ? 'open' : '' %>">
             <div class="drawer-fields-grid">
               <div class="drawer-field">
-                <label class="drawer-label">From Date:</label>
-                <input type="date" name="startDate" class="form-control form-control-sm" value="<%= startDate %>">
+                <label class="drawer-label" for="filterStartDate">From Date:</label>
+                <input type="date" id="filterStartDate" name="startDate"
+                  class="form-control form-control-sm" value="<%= startDate %>"
+                  <%= endDate ? ('max=' + endDate) : '' %>>
               </div>
 
               <div class="drawer-field">
-                <label class="drawer-label">To Date:</label>
-                <input type="date" name="endDate" class="form-control form-control-sm" value="<%= endDate %>">
+                <label class="drawer-label" for="filterEndDate">To Date:</label>
+                <input type="date" id="filterEndDate" name="endDate"
+                  class="form-control form-control-sm <%= hasDateError ? 'is-invalid' : '' %>"
+                  value="<%= endDate %>"
+                  <%= startDate ? ('min=' + startDate) : '' %>>
               </div>
 
               <div class="drawer-field">
-                <label class="drawer-label">Per Page:</label>
+                <label class="drawer-label" for="ledgerLimitSelect">Per Page:</label>
                 <select id="ledgerLimitSelect" name="limit" class="form-control form-control-sm limit-dropdown">
                   <option value="10" <%=limit===10 ? 'selected' : '' %>>10 per page</option>
                   <option value="20" <%=limit===20 ? 'selected' : '' %>>20 per page</option>
@@ -347,12 +372,17 @@
                   <% } %>
               </div>
             </div>
+            <div id="dateFilterError" class="date-filter-error" role="alert"
+              style="display: <%= hasDateError ? 'flex' : 'none' %>;">
+              <%= hasDateError ? dateError : '' %>
+            </div>
           </div>
         </form>
       </section>
 
       <!-- Transactions Container -->
       <section class="transaction-table-container">
+        <%- include('./partials/filter-summary', { filterProgress, isCustomerView: false }) %>
         <!-- Desktop Table (Screen >= 768px) -->
         <div class="table-responsive desktop-only-table">
           <table class="table">
@@ -371,6 +401,7 @@
                 <% transactions.forEach(tx=> { %>
                   <% const isDebit=tx.type===TransactionType.DEBIT; %>
                     <% const txDateStr=new Date(tx.transaction_date).toISOString().slice(0, 10); %>
+                    <% const runningBal=(typeof filterProgress !== 'undefined' && filterProgress && filterProgress.hasFilters) ? (Number(filterProgress.runningBalanceById[tx.id]) || 0) : (Number(tx.balance_after) || 0); %>
                       <tr>
                         <td style="white-space: nowrap; font-weight: 500;">
                           <%= formatters.date(tx.transaction_date) %>
@@ -402,7 +433,13 @@
                               <% } %>
                         </td>
                         <td style="text-align: right; font-weight: 700;">
-                          <%= formatters.currency(tx.balance_after) %>
+                          <% if (runningBal > 0) { %>
+                            <span style="color: var(--color-credit);"><%= formatters.currency(runningBal) %> Get</span>
+                          <% } else if (runningBal < 0) { %>
+                            <span style="color: var(--color-debit);"><%= formatters.currency(Math.abs(runningBal)) %> Give</span>
+                          <% } else { %>
+                            <span style="color: var(--text-muted);">₹0</span>
+                          <% } %>
                         </td>
                         <td style="text-align: center; white-space: nowrap;">
                           <div style="display: inline-flex; align-items: center; justify-content: center; gap: 0.4rem;">
@@ -439,7 +476,9 @@
                         <% } else { %>
                           <tr>
                             <td colspan="6" style="text-align: center; padding: 3rem 1rem; color: var(--text-muted);">
-                              No transactions recorded yet. Use the buttons below to add an entry.
+                              <%= (search || type || startDate || endDate)
+                                ? 'No transactions found for the selected filters.'
+                                : 'No transactions recorded yet. Use the buttons below to add an entry.' %>
                             </td>
                           </tr>
                           <% } %>
@@ -468,7 +507,7 @@
               <% transactions.forEach(tx => { %>
                 <% const isDebit = tx.type === TransactionType.DEBIT; %>
                 <% const txDateStr = new Date(tx.transaction_date).toISOString().slice(0, 10); %>
-                <% const runningBal = Number(tx.balance_after) || 0; %>
+                <% const runningBal = (typeof filterProgress !== 'undefined' && filterProgress && filterProgress.hasFilters) ? (Number(filterProgress.runningBalanceById[tx.id]) || 0) : (Number(tx.balance_after) || 0); %>
                 <div class="khatabook-row <%= isDebit ? 'entry-debit' : 'entry-credit' %>">
                   <!-- Col 1: Entries Info (Date, Bal badge, Ref, Note, Edit/Delete Pills) -->
                   <div class="khatabook-col col-entries">
@@ -547,7 +586,11 @@
                 <line x1="3" y1="10" x2="21" y2="10"></line>
               </svg>
               <h4 style="font-weight: 700; color: var(--text-main); margin-bottom: 0.25rem;">No Transactions Found</h4>
-              <p style="font-size: 0.85rem; color: var(--text-muted); margin: 0;">Record your first entry using YOU GAVE or YOU GOT buttons below.</p>
+              <p style="font-size: 0.85rem; color: var(--text-muted); margin: 0;">
+                <%= (search || type || startDate || endDate)
+                  ? 'Try adjusting or clearing your search or date filters.'
+                  : 'Record your first entry using YOU GAVE or YOU GOT buttons below.' %>
+              </p>
             </div>
           <% } %>
         </div>

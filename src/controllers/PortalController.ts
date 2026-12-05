@@ -6,7 +6,9 @@ import { User } from '../models/User.model';
 import { TransactionService } from '../services/TransactionService';
 import { PdfReportService } from '../services/PdfReportService';
 import { ExcelReportService } from '../services/ExcelReportService';
+import { ReportController } from './ReportController';
 import { AppError } from '../utils/AppError';
+import { validateDateRange } from '../utils/dateRange';
 
 export class PortalController {
   /**
@@ -118,50 +120,101 @@ export class PortalController {
   }
 
   /**
+   * Shared helper to render customer passbook or admin preview with date-range validation.
+   */
+  private static async renderPassbookView(
+    req: Request,
+    res: Response,
+    options: {
+      party: Party;
+      shopOwner: User | null | undefined;
+      title: string;
+      isPreview: boolean;
+    }
+  ): Promise<void> {
+    const page = Math.max(1, req.query.page ? parseInt(req.query.page as string, 10) || 1 : 1);
+    const limit = Math.max(
+      1,
+      Math.min(100, req.query.limit ? parseInt(req.query.limit as string, 10) || 10 : 10)
+    );
+    const search = (req.query.search as string) || '';
+    const type = (req.query.type as string) || '';
+    const rawStartDate = (req.query.startDate as string) || '';
+    const rawEndDate = (req.query.endDate as string) || '';
+
+    const dateCheck = validateDateRange(rawStartDate, rawEndDate);
+    const { startDate, endDate } = dateCheck;
+
+    if (!dateCheck.isValid) {
+      const existingErrors = Array.isArray(res.locals.errors)
+        ? (res.locals.errors as string[])
+        : [];
+      res.render('pages/portal/passbook', {
+        title: options.title,
+        party: options.party,
+        shopOwner: options.shopOwner,
+        transactions: [],
+        totalCount: 0,
+        currentPage: 1,
+        totalPages: 1,
+        limit,
+        search,
+        type,
+        startDate,
+        endDate,
+        dateError: dateCheck.error,
+        filterProgress: null,
+        errors: [...existingErrors, dateCheck.error!],
+        isPreview: options.isPreview
+      });
+      return;
+    }
+
+    const ledgerData = await TransactionService.getLedger({
+      partyId: options.party.id,
+      userId: options.party.user_id,
+      page,
+      limit,
+      search,
+      type,
+      startDate,
+      endDate
+    });
+
+    res.render('pages/portal/passbook', {
+      title: options.title,
+      party: options.party,
+      shopOwner: options.shopOwner,
+      transactions: ledgerData.transactions,
+      totalCount: ledgerData.totalCount,
+      currentPage: ledgerData.currentPage,
+      totalPages: ledgerData.totalPages,
+      limit: ledgerData.limit,
+      search,
+      type,
+      startDate,
+      endDate,
+      dateError: undefined,
+      filterProgress: ledgerData.progress || null,
+      isPreview: options.isPreview
+    });
+  }
+
+  /**
    * Customer Passbook Dashboard (Read-Only)
    */
   public static async passbook(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const party = req.party!;
-      const page = Math.max(1, req.query.page ? parseInt(req.query.page as string, 10) || 1 : 1);
-      const limit = Math.max(
-        1,
-        Math.min(100, req.query.limit ? parseInt(req.query.limit as string, 10) || 10 : 10)
-      );
-      const search = (req.query.search as string) || '';
-      const type = (req.query.type as string) || '';
-      const startDate = (req.query.startDate as string) || '';
-      const endDate = (req.query.endDate as string) || '';
-
-      const ledgerData = await TransactionService.getLedger({
-        partyId: party.id,
-        userId: party.user_id,
-        page,
-        limit,
-        search,
-        type,
-        startDate,
-        endDate
-      });
-
       // Fetch shop owner details for business header
       const shopOwner = await User.findByPk(party.user_id, {
         attributes: ['id', 'name', 'email']
       });
 
-      res.render('pages/portal/passbook', {
-        title: `${party.name} - Digital Passbook | ${env.server.appShortName}`,
+      await PortalController.renderPassbookView(req, res, {
         party,
         shopOwner,
-        transactions: ledgerData.transactions,
-        totalCount: ledgerData.totalCount,
-        currentPage: ledgerData.currentPage,
-        totalPages: ledgerData.totalPages,
-        limit: ledgerData.limit,
-        search,
-        type,
-        startDate,
-        endDate,
+        title: `${party.name} - Digital Passbook | ${env.server.appShortName}`,
         isPreview: false
       });
     } catch (err) {
@@ -185,40 +238,10 @@ export class PortalController {
         throw AppError.notFound('Party not found in your Khatabook.');
       }
 
-      const page = Math.max(1, req.query.page ? parseInt(req.query.page as string, 10) || 1 : 1);
-      const limit = Math.max(
-        1,
-        Math.min(100, req.query.limit ? parseInt(req.query.limit as string, 10) || 10 : 10)
-      );
-      const search = (req.query.search as string) || '';
-      const type = (req.query.type as string) || '';
-      const startDate = (req.query.startDate as string) || '';
-      const endDate = (req.query.endDate as string) || '';
-
-      const ledgerData = await TransactionService.getLedger({
-        partyId: party.id,
-        userId: party.user_id,
-        page,
-        limit,
-        search,
-        type,
-        startDate,
-        endDate
-      });
-
-      res.render('pages/portal/passbook', {
-        title: `[Preview] ${party.name} - Digital Passbook`,
+      await PortalController.renderPassbookView(req, res, {
         party,
         shopOwner: req.user,
-        transactions: ledgerData.transactions,
-        totalCount: ledgerData.totalCount,
-        currentPage: ledgerData.currentPage,
-        totalPages: ledgerData.totalPages,
-        limit: ledgerData.limit,
-        search,
-        type,
-        startDate,
-        endDate,
+        title: `[Preview] ${party.name} - Digital Passbook`,
         isPreview: true
       });
     } catch (err) {
@@ -227,24 +250,30 @@ export class PortalController {
   }
 
   /**
+   * Shared helper to fetch validated, filtered portal transactions for PDF/Excel exports.
+   */
+  private static async getFilteredPortalReportData(req: Request) {
+    const party = req.party!;
+    const filters = ReportController.parseReportFilters(req);
+
+    const ledgerData = await TransactionService.getLedger({
+      partyId: party.id,
+      userId: party.user_id,
+      ...filters
+    });
+
+    return { party, transactions: ledgerData.transactions, filters };
+  }
+
+  /**
    * Download PDF Statement from Customer Portal
    */
   public static async downloadPdf(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-      const party = req.party!;
-      const startDate = (req.query.startDate as string) || '';
-      const endDate = (req.query.endDate as string) || '';
-      const type = (req.query.type as string) || '';
-
-      const ledgerData = await TransactionService.getLedger({
-        partyId: party.id,
-        userId: party.user_id,
-        startDate: startDate || undefined,
-        endDate: endDate || undefined,
-        type: type || undefined
-      });
-
-      await PdfReportService.generateLedgerPdf(party, ledgerData.transactions, res);
+      const { party, transactions, filters } =
+        await PortalController.getFilteredPortalReportData(req);
+      if (ReportController.handleEmptyOrCheckReport(req, res, transactions, filters)) return;
+      await PdfReportService.generateLedgerPdf(party, transactions, res, filters);
     } catch (err) {
       next(err);
     }
@@ -255,20 +284,10 @@ export class PortalController {
    */
   public static async downloadXlsx(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-      const party = req.party!;
-      const startDate = (req.query.startDate as string) || '';
-      const endDate = (req.query.endDate as string) || '';
-      const type = (req.query.type as string) || '';
-
-      const ledgerData = await TransactionService.getLedger({
-        partyId: party.id,
-        userId: party.user_id,
-        startDate: startDate || undefined,
-        endDate: endDate || undefined,
-        type: type || undefined
-      });
-
-      await ExcelReportService.generateLedgerExcel(party, ledgerData.transactions, res);
+      const { party, transactions, filters } =
+        await PortalController.getFilteredPortalReportData(req);
+      if (ReportController.handleEmptyOrCheckReport(req, res, transactions, filters)) return;
+      await ExcelReportService.generateLedgerExcel(party, transactions, res, filters);
     } catch (err) {
       next(err);
     }
