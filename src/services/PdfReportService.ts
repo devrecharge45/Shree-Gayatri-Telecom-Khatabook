@@ -8,7 +8,7 @@ import { env } from '../config/environment';
 import { Formatters } from '../utils/formatters';
 import { TransactionType } from '../constants/transaction-types';
 import { buildReportDateTag, formatReportPeriod } from '../utils/dateRange';
-import { computeLedgerProgress } from '../utils/ledgerProgress';
+import { computeLedgerProgress, sortTransactionsChronological } from '../utils/ledgerProgress';
 
 export interface ReportFilterOptions {
   startDate?: string;
@@ -220,8 +220,9 @@ export class PdfReportService {
     doc.x = 30;
     doc.y = 175;
 
-    // 5. Transactions Table
-    const tableRows = transactions.map((tx) => {
+    // 5. Transactions Table (Chronological order: oldest entry first -> latest entry last)
+    const orderedTransactions = sortTransactionsChronological(transactions);
+    const tableRows = orderedTransactions.map((tx) => {
       const isDebit = tx.type === TransactionType.DEBIT;
       const refText = tx.bill_reference ? ` (Ref: ${tx.bill_reference})` : '';
       const notes = (tx.notes || 'Transaction Entry') + refText;
