@@ -5,7 +5,7 @@ import { Transaction } from '../models/Transaction.model';
 import { env } from '../config/environment';
 import { TransactionType } from '../constants/transaction-types';
 import { buildReportDateTag, formatReportPeriod } from '../utils/dateRange';
-import { computeLedgerProgress, sortTransactionsChronological } from '../utils/ledgerProgress';
+import { sortTransactionsChronological } from '../utils/ledgerProgress';
 import { ReportFilterOptions } from './PdfReportService';
 
 export class ExcelReportService {
@@ -22,9 +22,7 @@ export class ExcelReportService {
     const hasFilters = Boolean(
       filters?.startDate || filters?.endDate || filters?.type || filters?.search
     );
-
-    const progress = computeLedgerProgress(transactions, hasFilters);
-    const reportNetBalance = hasFilters ? progress.netBalance : Number(party.current_balance) || 0;
+    const currentAccountBalance = Number(party.current_balance) || 0;
 
     const workbook = new ExcelJS.Workbook();
     workbook.creator = env.company.name;
@@ -61,13 +59,12 @@ export class ExcelReportService {
       `Mobile: ${party.mobile_no || 'N/A'}`,
       null,
       null,
-      `${hasFilters ? 'Filtered Balance' : 'Current Balance'}: ₹${reportNetBalance.toLocaleString(
-        'en-IN',
-        {
-          minimumFractionDigits: 2,
-          maximumFractionDigits: 2
-        }
-      )}`,
+      hasFilters
+        ? 'Statement Mode: Filtered Report'
+        : `Current Balance: ₹${currentAccountBalance.toLocaleString('en-IN', {
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2
+          })}`,
       null,
       null
     ]);
@@ -125,9 +122,7 @@ export class ExcelReportService {
     const startRow = sheet.rowCount + 1;
     orderedTransactions.forEach((tx) => {
       const isDebit = tx.type === TransactionType.DEBIT;
-      const rowBalance = hasFilters
-        ? (progress.runningBalanceById[String(tx.id)] ?? 0)
-        : Number(tx.balance_after) || 0;
+      const rowBalance = Number(tx.balance_after) || 0;
       const row = sheet.addRow([
         tx.transaction_date,
         tx.notes || '-',
@@ -164,7 +159,7 @@ export class ExcelReportService {
       '',
       transactions.length > 0 ? { formula: `SUM(D${startRow}:D${endRow})` } : 0,
       transactions.length > 0 ? { formula: `SUM(E${startRow}:E${endRow})` } : 0,
-      reportNetBalance
+      currentAccountBalance
     ]);
 
     totalRow.font = { bold: true };

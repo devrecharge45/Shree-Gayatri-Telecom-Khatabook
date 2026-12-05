@@ -163,7 +163,6 @@ export class PortalController {
         startDate,
         endDate,
         dateError: dateCheck.error,
-        filterProgress: null,
         errors: [...existingErrors, dateCheck.error!],
         isPreview: options.isPreview
       });
@@ -195,7 +194,6 @@ export class PortalController {
       startDate,
       endDate,
       dateError: undefined,
-      filterProgress: ledgerData.progress || null,
       isPreview: options.isPreview
     });
   }

@@ -13,7 +13,6 @@ export interface LedgerProgressSummary {
   totalDebit: number;
   totalCredit: number;
   netBalance: number;
-  runningBalanceById: Record<string, number>;
 }
 
 /**
@@ -37,31 +36,22 @@ export function sortTransactionsChronological<T extends LedgerProgressItem>(
 }
 
 /**
- * Computes debit total, credit total, net balance, and chronological per-entry
- * running balances across a transaction set (e.g. a date-filtered statement).
+ * Computes debit total, credit total, and net difference across a filtered transaction set.
  */
 export function computeLedgerProgress(
   transactions: LedgerProgressItem[],
   hasFilters: boolean
 ): LedgerProgressSummary {
-  const sortedAsc = sortTransactionsChronological(transactions);
-
   let totalDebit = 0;
   let totalCredit = 0;
-  let running = 0;
-  const runningBalanceById: Record<string, number> = {};
 
-  for (const tx of sortedAsc) {
+  for (const tx of transactions) {
     const amount = Number(tx.amount) || 0;
     if (tx.type === TransactionType.DEBIT) {
       totalDebit += amount;
-      running += amount;
     } else if (tx.type === TransactionType.CREDIT) {
       totalCredit += amount;
-      running -= amount;
     }
-    running = Math.round(running * 100) / 100;
-    runningBalanceById[String(tx.id)] = running;
   }
 
   totalDebit = Math.round(totalDebit * 100) / 100;
@@ -72,7 +62,6 @@ export function computeLedgerProgress(
     hasFilters,
     totalDebit,
     totalCredit,
-    netBalance,
-    runningBalanceById
+    netBalance
   };
 }

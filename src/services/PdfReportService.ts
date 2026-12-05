@@ -1,6 +1,4 @@
 import PDFDocument from 'pdfkit-table';
-import path from 'path';
-import fs from 'fs';
 import { Response } from 'express';
 import { Party } from '../models/Party.model';
 import { Transaction } from '../models/Transaction.model';
@@ -98,16 +96,16 @@ export class PdfReportService {
     doc.rect(0, 0, 595.28, 5).fill('#1D4ED8');
 
     // 2. Header: Logo & Company Branding
-    const logoPath = path.join(__dirname, '../../public/images/logo.png');
+    // const logoPath = path.join(__dirname, '../../public/images/logo.png');
     let headerTextX = 30;
-    if (fs.existsSync(logoPath)) {
-      try {
-        doc.image(logoPath, 30, 16, { fit: [48, 48] });
-        headerTextX = 86;
-      } catch {
-        headerTextX = 30;
-      }
-    }
+    // if (fs.existsSync(logoPath)) {
+    //   try {
+    //     doc.image(logoPath, 30, 16, { fit: [48, 48] });
+    //     headerTextX = 86;
+    //   } catch {
+    //     headerTextX = 30;
+    //   }
+    // }
 
     const companyInfoWidth = 270;
 
@@ -149,20 +147,17 @@ export class PdfReportService {
     // Header Divider
     doc.strokeColor('#E2E8F0').lineWidth(1).moveTo(30, 82).lineTo(565, 82).stroke();
 
-    // 3. Compute Totals & Chronological Filtered Progress
+    // 3. Compute Totals for exported entries
     const progress = computeLedgerProgress(transactions, hasFilters);
     const totalDebit = progress.totalDebit;
     const totalCredit = progress.totalCredit;
-    const netBalance = hasFilters ? progress.netBalance : Number(party.current_balance) || 0;
-    const balanceLabel = hasFilters ? 'Filtered Balance:' : 'Net Balance:';
+    const netBalance = Number(party.current_balance) || 0;
     const balanceStatus =
-      transactions.length === 0 && hasFilters
-        ? 'No Activity'
-        : netBalance > 0
-          ? 'You Will Get (Receivable)'
-          : netBalance < 0
-            ? 'You Will Give (Payable)'
-            : 'All Clear (Settled)';
+      netBalance > 0
+        ? 'You Will Get (Receivable)'
+        : netBalance < 0
+          ? 'You Will Give (Payable)'
+          : 'All Clear (Settled)';
     const balanceColor = netBalance > 0 ? '#059669' : netBalance < 0 ? '#DC2626' : '#64748B';
 
     // 4. Two Structured Summary Cards Side-by-Side
@@ -208,13 +203,18 @@ export class PdfReportService {
       .text(`Total You Got (Credit / Paid):`, 300, 126)
       .font('Helvetica-Bold')
       .fillColor('#059669')
-      .text(formatRs(totalCredit), 450, 126, { align: 'right', width: 105 })
+      .text(formatRs(totalCredit), 450, 126, { align: 'right', width: 105 });
+
+    doc
       .font('Helvetica-Bold')
       .fillColor('#0F172A')
-      .text(balanceLabel, 300, 142)
+      .text('Net Balance:', 300, 142)
       .font('Helvetica-Bold')
       .fillColor(balanceColor)
-      .text(`${formatRs(netBalance)} [${balanceStatus}]`, 375, 142, { align: 'right', width: 180 });
+      .text(`${formatRs(netBalance)} [${balanceStatus}]`, 375, 142, {
+        align: 'right',
+        width: 180
+      });
 
     // Explicitly reset doc.x and doc.y before rendering table
     doc.x = 30;
@@ -226,9 +226,7 @@ export class PdfReportService {
       const isDebit = tx.type === TransactionType.DEBIT;
       const refText = tx.bill_reference ? ` (Ref: ${tx.bill_reference})` : '';
       const notes = (tx.notes || 'Transaction Entry') + refText;
-      const rowBalance = hasFilters
-        ? (progress.runningBalanceById[String(tx.id)] ?? 0)
-        : Number(tx.balance_after) || 0;
+      const rowBalance = Number(tx.balance_after) || 0;
       return [
         Formatters.date(tx.transaction_date),
         notes,

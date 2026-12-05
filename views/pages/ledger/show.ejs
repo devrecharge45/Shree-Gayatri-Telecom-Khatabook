@@ -382,7 +382,6 @@
 
       <!-- Transactions Container -->
       <section class="transaction-table-container">
-        <%- include('./partials/filter-summary', { filterProgress, isCustomerView: false }) %>
         <!-- Desktop Table (Screen >= 768px) -->
         <div class="table-responsive desktop-only-table">
           <table class="table">
@@ -401,7 +400,7 @@
                 <% transactions.forEach(tx=> { %>
                   <% const isDebit=tx.type===TransactionType.DEBIT; %>
                     <% const txDateStr=new Date(tx.transaction_date).toISOString().slice(0, 10); %>
-                    <% const runningBal=(typeof filterProgress !== 'undefined' && filterProgress && filterProgress.hasFilters) ? (Number(filterProgress.runningBalanceById[tx.id]) || 0) : (Number(tx.balance_after) || 0); %>
+                    <% const runningBal=Number(tx.balance_after) || 0; %>
                       <tr>
                         <td style="white-space: nowrap; font-weight: 500;">
                           <%= formatters.date(tx.transaction_date) %>
@@ -507,7 +506,7 @@
               <% transactions.forEach(tx => { %>
                 <% const isDebit = tx.type === TransactionType.DEBIT; %>
                 <% const txDateStr = new Date(tx.transaction_date).toISOString().slice(0, 10); %>
-                <% const runningBal = (typeof filterProgress !== 'undefined' && filterProgress && filterProgress.hasFilters) ? (Number(filterProgress.runningBalanceById[tx.id]) || 0) : (Number(tx.balance_after) || 0); %>
+                <% const runningBal = Number(tx.balance_after) || 0; %>
                 <div class="khatabook-row <%= isDebit ? 'entry-debit' : 'entry-credit' %>">
                   <!-- Col 1: Entries Info (Date, Bal badge, Ref, Note, Edit/Delete Pills) -->
                   <div class="khatabook-col col-entries">

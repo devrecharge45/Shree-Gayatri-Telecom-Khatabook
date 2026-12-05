@@ -45,7 +45,6 @@ export class TransactionController {
           startDate,
           endDate,
           dateError: dateCheck.error,
-          filterProgress: null,
           errors: [...existingErrors, dateCheck.error!],
           TransactionType
         });
@@ -76,7 +75,6 @@ export class TransactionController {
         startDate,
         endDate,
         dateError: undefined,
-        filterProgress: ledgerData.progress || null,
         TransactionType
       });
     } catch (err) {

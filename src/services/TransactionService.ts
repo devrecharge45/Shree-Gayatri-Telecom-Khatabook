@@ -5,7 +5,6 @@ import { Party } from '../models/Party.model';
 import { TransactionType } from '../constants/transaction-types';
 import { AppError } from '../utils/AppError';
 import { assertValidDateRange } from '../utils/dateRange';
-import { computeLedgerProgress, LedgerProgressSummary } from '../utils/ledgerProgress';
 
 export interface LedgerQueryParams {
   partyId: string;
@@ -98,7 +97,6 @@ export class TransactionService {
       (params.type === TransactionType.CREDIT || params.type === TransactionType.DEBIT)
     );
     const hasSearchFilter = Boolean(params.search && params.search.trim());
-    const hasFilters = Boolean(hasTypeFilter || hasSearchFilter || startDate || endDate);
 
     if (hasTypeFilter) {
       conditions.push({ type: params.type });
@@ -134,32 +132,12 @@ export class TransactionService {
       ]
     });
 
-    let progress: LedgerProgressSummary | undefined;
-    if (hasFilters) {
-      if (hasLimit && count > rows.length) {
-        const allMatching = await Transaction.findAll({
-          where: { [Op.and]: conditions },
-          attributes: ['id', 'type', 'amount', 'transaction_date', 'created_at'],
-          order: [
-            ['transaction_date', 'ASC'],
-            ['created_at', 'ASC'],
-            ['id', 'ASC']
-          ],
-          raw: true
-        });
-        progress = computeLedgerProgress(allMatching, true);
-      } else {
-        progress = computeLedgerProgress(rows, true);
-      }
-    }
-
     return {
       transactions: rows,
       totalCount: count,
       currentPage: page,
       totalPages: limit ? Math.ceil(count / limit) : 1,
-      limit: limit || count,
-      progress
+      limit: limit || count
     };
   }
 
