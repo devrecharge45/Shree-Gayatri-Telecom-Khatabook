@@ -288,7 +288,6 @@
 
             <!-- Transactions Container (Identical to Admin Ledger Screen) -->
             <section class="transaction-table-container">
-              <%- include('../ledger/partials/filter-summary', { filterProgress, isCustomerView: true }) %>
               <!-- Desktop Table (Screen >= 768px) -->
               <div class="table-responsive desktop-only-table">
                 <table class="table">
@@ -305,7 +304,7 @@
                     <% if (transactions && transactions.length> 0) { %>
                       <% transactions.forEach(function(tx) { %>
                         <% const isDebit=tx.type==='DEBIT' ; %>
-                          <% const runningBal=(typeof filterProgress !== 'undefined' && filterProgress && filterProgress.hasFilters) ? (Number(filterProgress.runningBalanceById[tx.id]) || 0) : (Number(tx.balance_after) || 0); %>
+                          <% const runningBal=Number(tx.balance_after) || 0; %>
                             <tr>
                               <td style="white-space: nowrap; font-weight: 500;">
                                 <%= formatters.date(tx.transaction_date) %>
@@ -383,7 +382,7 @@
                   <div class="khatabook-entries-list">
                     <% transactions.forEach(function(tx) { %>
                       <% const isDebit=tx.type==='DEBIT' ; %>
-                        <% const runningBal=(typeof filterProgress !== 'undefined' && filterProgress && filterProgress.hasFilters) ? (Number(filterProgress.runningBalanceById[tx.id]) || 0) : (Number(tx.balance_after) || 0); %>
+                        <% const runningBal=Number(tx.balance_after) || 0; %>
                           <div class="khatabook-row <%= isDebit ? 'entry-debit' : 'entry-credit' %>">
                             <!-- Col 1: Entries Info -->
                             <div class="khatabook-col col-entries">
