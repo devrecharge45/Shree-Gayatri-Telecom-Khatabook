@@ -5,7 +5,7 @@ import { Transaction } from '../models/Transaction.model';
 import { env } from '../config/environment';
 import { TransactionType } from '../constants/transaction-types';
 import { buildReportDateTag, formatReportPeriod } from '../utils/dateRange';
-import { computeLedgerProgress } from '../utils/ledgerProgress';
+import { computeLedgerProgress, sortTransactionsChronological } from '../utils/ledgerProgress';
 import { ReportFilterOptions } from './PdfReportService';
 
 export class ExcelReportService {
@@ -120,9 +120,10 @@ export class ExcelReportService {
       };
     });
 
-    // 4. Data Rows
+    // 4. Data Rows (Chronological order: oldest entry first -> latest entry last)
+    const orderedTransactions = sortTransactionsChronological(transactions);
     const startRow = sheet.rowCount + 1;
-    transactions.forEach((tx) => {
+    orderedTransactions.forEach((tx) => {
       const isDebit = tx.type === TransactionType.DEBIT;
       const rowBalance = hasFilters
         ? (progress.runningBalanceById[String(tx.id)] ?? 0)

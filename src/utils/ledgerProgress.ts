@@ -17,14 +17,13 @@ export interface LedgerProgressSummary {
 }
 
 /**
- * Computes debit total, credit total, net balance, and chronological per-entry
- * running balances across a transaction set (e.g. a date-filtered statement).
+ * Returns a new array of transactions sorted chronologically (oldest first -> newest last)
+ * using transaction_date ASC, created_at ASC, id ASC.
  */
-export function computeLedgerProgress(
-  transactions: LedgerProgressItem[],
-  hasFilters: boolean
-): LedgerProgressSummary {
-  const sortedAsc = [...transactions].sort((a, b) => {
+export function sortTransactionsChronological<T extends LedgerProgressItem>(
+  transactions: T[]
+): T[] {
+  return [...transactions].sort((a, b) => {
     const dateA = a.transaction_date ? String(a.transaction_date).slice(0, 10) : '';
     const dateB = b.transaction_date ? String(b.transaction_date).slice(0, 10) : '';
     if (dateA !== dateB) return dateA.localeCompare(dateB);
@@ -35,6 +34,17 @@ export function computeLedgerProgress(
 
     return String(a.id).localeCompare(String(b.id));
   });
+}
+
+/**
+ * Computes debit total, credit total, net balance, and chronological per-entry
+ * running balances across a transaction set (e.g. a date-filtered statement).
+ */
+export function computeLedgerProgress(
+  transactions: LedgerProgressItem[],
+  hasFilters: boolean
+): LedgerProgressSummary {
+  const sortedAsc = sortTransactionsChronological(transactions);
 
   let totalDebit = 0;
   let totalCredit = 0;
