@@ -137,10 +137,22 @@
                     </div>
 
                     <!-- Column 3: Reports & Downloads -->
+                    <%
+                      const reportQueryParts = [];
+                      if (startDate) reportQueryParts.push('startDate=' + encodeURIComponent(startDate));
+                      if (endDate) reportQueryParts.push('endDate=' + encodeURIComponent(endDate));
+                      if (type) reportQueryParts.push('type=' + encodeURIComponent(type));
+                      if (search) reportQueryParts.push('search=' + encodeURIComponent(search));
+                      const reportQueryString = reportQueryParts.length ? ('?' + reportQueryParts.join('&')) : '';
+                      const pdfBaseHref = isPreviewMode ? ('/parties/' + party.id + '/report/pdf') : '/portal/report/pdf';
+                      const xlsxBaseHref = isPreviewMode ? ('/parties/' + party.id + '/report/xlsx') : '/portal/report/xlsx';
+                    %>
                     <div class="accordion-col">
                       <span class="accordion-col-title">Download Statements</span>
                       <div style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
-                        <a href="<%= isPreviewMode ? ('/parties/' + party.id + '/report/pdf') : '/portal/report/pdf' %>"
+                        <a href="<%= pdfBaseHref + reportQueryString %>"
+                          data-report-link="true"
+                          data-base-href="<%= pdfBaseHref %>"
                           class="btn btn-secondary btn-sm" title="Download Verified PDF">
                           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#EF4444" stroke-width="2"
                             stroke-linecap="round" stroke-linejoin="round">
@@ -152,7 +164,9 @@
                           </svg>
                           <span>Download PDF</span>
                         </a>
-                        <a href="<%= isPreviewMode ? ('/parties/' + party.id + '/report/xlsx') : '/portal/report/xlsx' %>"
+                        <a href="<%= xlsxBaseHref + reportQueryString %>"
+                          data-report-link="true"
+                          data-base-href="<%= xlsxBaseHref %>"
                           class="btn btn-secondary btn-sm" title="Download Excel">
                           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#10B981" stroke-width="2"
                             stroke-linecap="round" stroke-linejoin="round">
@@ -172,7 +186,12 @@
 
             <!-- Filter & Search Controls (Exact same as Admin Ledger Show Page) -->
             <section class="ledger-filter-card">
-              <form id="passbookFilterForm" action="<%= passbookBaseUrl %>" method="GET">
+              <form id="passbookFilterForm" action="<%= passbookBaseUrl %>" method="GET"
+                data-total-count="<%= totalCount %>"
+                data-applied-start="<%= startDate %>"
+                data-applied-end="<%= endDate %>"
+                data-applied-type="<%= type %>"
+                data-applied-search="<%= search %>">
                 <div class="filter-primary-row">
                   <div class="search-input-wrapper">
                     <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
@@ -221,21 +240,27 @@
                 <input type="hidden" name="type" value="<%= type %>">
 
                 <!-- Collapsible Advanced Filter Drawer (Dates & Page Limit) -->
+                <% const hasDateError = typeof dateError !== 'undefined' && Boolean(dateError); %>
                 <div id="ledgerFilterDrawer"
-                  class="ledger-filter-drawer <%= (startDate || endDate) ? 'open' : '' %>">
+                  class="ledger-filter-drawer <%= (startDate || endDate || hasDateError) ? 'open' : '' %>">
                   <div class="drawer-fields-grid">
                     <div class="drawer-field">
-                      <label class="drawer-label">From Date:</label>
-                      <input type="date" name="startDate" class="form-control form-control-sm" value="<%= startDate %>">
+                      <label class="drawer-label" for="filterStartDate">From Date:</label>
+                      <input type="date" id="filterStartDate" name="startDate"
+                        class="form-control form-control-sm" value="<%= startDate %>"
+                        <%= endDate ? ('max=' + endDate) : '' %>>
                     </div>
 
                     <div class="drawer-field">
-                      <label class="drawer-label">To Date:</label>
-                      <input type="date" name="endDate" class="form-control form-control-sm" value="<%= endDate %>">
+                      <label class="drawer-label" for="filterEndDate">To Date:</label>
+                      <input type="date" id="filterEndDate" name="endDate"
+                        class="form-control form-control-sm <%= hasDateError ? 'is-invalid' : '' %>"
+                        value="<%= endDate %>"
+                        <%= startDate ? ('min=' + startDate) : '' %>>
                     </div>
 
                     <div class="drawer-field">
-                      <label class="drawer-label">Per Page:</label>
+                      <label class="drawer-label" for="passbookLimitSelect">Per Page:</label>
                       <select id="passbookLimitSelect" name="limit" class="form-control form-control-sm limit-dropdown">
                         <option value="10" <%=limit===10 ? 'selected' : '' %>>10 per page</option>
                         <option value="20" <%=limit===20 ? 'selected' : '' %>>20 per page</option>
@@ -253,12 +278,17 @@
                       <% } %>
                     </div>
                   </div>
+                  <div id="dateFilterError" class="date-filter-error" role="alert"
+                    style="display: <%= hasDateError ? 'flex' : 'none' %>;">
+                    <%= hasDateError ? dateError : '' %>
+                  </div>
                 </div>
               </form>
             </section>
 
             <!-- Transactions Container (Identical to Admin Ledger Screen) -->
             <section class="transaction-table-container">
+              <%- include('../ledger/partials/filter-summary', { filterProgress, isCustomerView: true }) %>
               <!-- Desktop Table (Screen >= 768px) -->
               <div class="table-responsive desktop-only-table">
                 <table class="table">
@@ -275,7 +305,7 @@
                     <% if (transactions && transactions.length> 0) { %>
                       <% transactions.forEach(function(tx) { %>
                         <% const isDebit=tx.type==='DEBIT' ; %>
-                          <% const runningBal=Number(tx.balance_after) || 0; %>
+                          <% const runningBal=(typeof filterProgress !== 'undefined' && filterProgress && filterProgress.hasFilters) ? (Number(filterProgress.runningBalanceById[tx.id]) || 0) : (Number(tx.balance_after) || 0); %>
                             <tr>
                               <td style="white-space: nowrap; font-weight: 500;">
                                 <%= formatters.date(tx.transaction_date) %>
@@ -353,7 +383,7 @@
                   <div class="khatabook-entries-list">
                     <% transactions.forEach(function(tx) { %>
                       <% const isDebit=tx.type==='DEBIT' ; %>
-                        <% const runningBal=Number(tx.balance_after) || 0; %>
+                        <% const runningBal=(typeof filterProgress !== 'undefined' && filterProgress && filterProgress.hasFilters) ? (Number(filterProgress.runningBalanceById[tx.id]) || 0) : (Number(tx.balance_after) || 0); %>
                           <div class="khatabook-row <%= isDebit ? 'entry-debit' : 'entry-credit' %>">
                             <!-- Col 1: Entries Info -->
                             <div class="khatabook-col col-entries">

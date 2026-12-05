@@ -4,6 +4,8 @@ import { Transaction } from '../models/Transaction.model';
 import { Party } from '../models/Party.model';
 import { TransactionType } from '../constants/transaction-types';
 import { AppError } from '../utils/AppError';
+import { assertValidDateRange } from '../utils/dateRange';
+import { computeLedgerProgress, LedgerProgressSummary } from '../utils/ledgerProgress';
 
 export interface LedgerQueryParams {
   partyId: string;
@@ -76,6 +78,8 @@ export class TransactionService {
    * Fetch ledger transactions for a party with filters and optional pagination
    */
   public static async getLedger(params: LedgerQueryParams) {
+    const { startDate, endDate } = assertValidDateRange(params.startDate, params.endDate);
+
     // Reconcile and heal running balance for this party if out-of-sync
     await TransactionService.recalculatePartyBalances(params.partyId, params.userId);
 
@@ -89,30 +93,34 @@ export class TransactionService {
       { user_id: params.userId }
     ];
 
-    if (
+    const hasTypeFilter = Boolean(
       params.type &&
       (params.type === TransactionType.CREDIT || params.type === TransactionType.DEBIT)
-    ) {
+    );
+    const hasSearchFilter = Boolean(params.search && params.search.trim());
+    const hasFilters = Boolean(hasTypeFilter || hasSearchFilter || startDate || endDate);
+
+    if (hasTypeFilter) {
       conditions.push({ type: params.type });
     }
 
-    if (params.search && params.search.trim()) {
-      const term = `%${params.search.trim()}%`;
+    if (hasSearchFilter) {
+      const term = `%${params.search!.trim()}%`;
       conditions.push({
         [Op.or]: [{ notes: { [Op.iLike]: term } }, { bill_reference: { [Op.iLike]: term } }]
       });
     }
 
-    if (params.startDate && params.endDate) {
+    if (startDate && endDate) {
       conditions.push({
         transaction_date: {
-          [Op.between]: [params.startDate, params.endDate]
+          [Op.between]: [startDate, endDate]
         }
       });
-    } else if (params.startDate) {
-      conditions.push({ transaction_date: { [Op.gte]: params.startDate } });
-    } else if (params.endDate) {
-      conditions.push({ transaction_date: { [Op.lte]: params.endDate } });
+    } else if (startDate) {
+      conditions.push({ transaction_date: { [Op.gte]: startDate } });
+    } else if (endDate) {
+      conditions.push({ transaction_date: { [Op.lte]: endDate } });
     }
 
     const { count, rows } = await Transaction.findAndCountAll({
@@ -126,12 +134,32 @@ export class TransactionService {
       ]
     });
 
+    let progress: LedgerProgressSummary | undefined;
+    if (hasFilters) {
+      if (hasLimit && count > rows.length) {
+        const allMatching = await Transaction.findAll({
+          where: { [Op.and]: conditions },
+          attributes: ['id', 'type', 'amount', 'transaction_date', 'created_at'],
+          order: [
+            ['transaction_date', 'ASC'],
+            ['created_at', 'ASC'],
+            ['id', 'ASC']
+          ],
+          raw: true
+        });
+        progress = computeLedgerProgress(allMatching, true);
+      } else {
+        progress = computeLedgerProgress(rows, true);
+      }
+    }
+
     return {
       transactions: rows,
       totalCount: count,
       currentPage: page,
       totalPages: limit ? Math.ceil(count / limit) : 1,
-      limit: limit || count
+      limit: limit || count,
+      progress
     };
   }
 
